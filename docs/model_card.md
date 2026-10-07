@@ -60,7 +60,9 @@ Review capacity is illustrative. These counts are user-weeks, not necessarily di
 
 Validation score-band analysis showed that predicted scores were not perfectly calibrated, especially in higher-score bands. The model should primarily be interpreted as a ranking model. The test evaluation reports aggregate Brier and log-loss values but does not include a final test score-band calibration table. Do not describe individual risk scores as verified probabilities without further calibration analysis.
 
-Feature associations and coefficients are not causal effects. Correlated behavior counts, acceleration measures, and activity indicators make individual feature contributions difficult to interpret.
+Validation-only permutation importance was measured by shuffling each feature within each prediction week and measuring the average-precision drop, with five repeats. The largest drops were for `online_active_days_30d` (0.213), `days_since_last_online_click` (0.158), `offline_active_days_30d` (0.132), `online_clicks_30d` (0.123), and `offline_coupon_receipts_30d` (0.120). This describes reliance of the fitted model on validation data, not causal effects or verified abuse drivers. Correlated behavior counts, recency measures, and activity indicators can share or dilute permutation importance.
+
+For the held-out test, reviewing the highest-ranked 100 user-weeks per week yielded 242 true positives and 58 false positives across three weeks (80.7% precision, 15.6% recall). At 250 per week, the totals were 433 true positives and 317 false positives (57.7% precision, 28.0% recall). At 500 per week, they were 608 true positives and 892 false positives (40.5% precision, 39.3% recall). This illustrates the capacity tradeoff; it does not select or approve a business review threshold.
 
 ## Operational safeguards and limitations
 

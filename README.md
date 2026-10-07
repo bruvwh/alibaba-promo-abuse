@@ -52,6 +52,7 @@ At 250 user-week reviews per prediction date, the model found 433 of 1,549 posit
 A user-cluster bootstrap on validation estimated a 0.033 average-precision advantage for 31-leaf boosting over the depth-20 random forest, with a 95% interval of 0.022–0.045. This comparison is conditional on validation and can be optimistic because validation was used to compare candidates. Test results are the final held-out performance estimate for the controlled scenarios, but only cover three weeks.
 
 See [docs/model_card.md](docs/model_card.md) for intended use, methods, metrics, and limitations.
+See [docs/project_walkthrough.md](docs/project_walkthrough.md) for the end-to-end narrative, validation feature-importance method, and review-capacity interpretation.
 
 ## Batch scoring
 
@@ -73,7 +74,7 @@ The table is partitioned by prediction date. Re-running a date updates that date
 
 - `notebooks/03_behavioral_eda.ipynb`: training-period behavioral EDA.
 - `notebooks/04_modeling_dataset.ipynb`: dbt feature and label builds, logistic baseline, validation checks, and local comparison-artifact export.
-- `notebooks/05_model_comparison.ipynb`: logistic, random-forest, and boosting comparisons plus user-cluster bootstrap.
+- `notebooks/05_model_comparison.ipynb`: logistic, random-forest, and boosting comparisons, user-cluster bootstrap, and validation-only permutation importance.
 - `notebooks/06_final_test_evaluation.ipynb`: one-time held-out test evaluation and selected-model export.
 - `notebooks/07_batch_scoring.ipynb`: example batch scoring and warehouse-output audit.
 
