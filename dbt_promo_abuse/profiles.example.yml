@@ -1,0 +1,15 @@
+# Copy to profiles.yml in this directory; profiles.yml is ignored by Git.
+# Authenticate with Application Default Credentials before cloud operations.
+alibaba_promo_abuse:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('DBT_PROJECT_ID') }}"
+      # dbt appends each model's custom schema to this base dataset:
+      # promo_abuse_staging, promo_abuse_canonical, promo_abuse_daily,
+      # and promo_abuse_features. Raw ingestion uses promo_abuse_raw.
+      dataset: promo_abuse
+      location: US
+      threads: 2

@@ -1,174 +1,72 @@
-# Alibaba Promotion Abuse Detection
+# Prediction design
 
-## Objective
+[Project overview](../README.md) · [Feature dictionary](feature_dictionary.md) · [Model card](model_card.md)
 
-Build an end-to-end machine learning system that uses historical Alibaba O2O
-customer behavior to predict whether a user will engage in promotion-abuse
-behavior during the following 7 days.
+## The decision
 
-The project uses real Alibaba online and offline behavioral data with
-semi-synthetic promotion-abuse ground truth.
+Given a user's observable coupon and shopping history, which eligible accounts should be reviewed first for a promotion-abuse episode during the next week?
 
-## Raw Data Sources
+The project implements a **weekly ranking for human review**. Review capacities of 100, 250, and 500 user-weeks illustrate the tradeoff between precision and coverage. They are evaluation settings, not an approved operating policy; the code does not enforce restrictions on customers.
 
-### Offline Events
+The public Alibaba O2O Coupon Usage dataset contains behavior but no verified abuse labels. The experiment therefore uses **controlled abuse episodes and associated behavior injected into copies of the real history**. The original files remain separate. Results measure recovery of these constructed scenarios, including their injected precursor signals.
 
-Grain:
-One offline user-merchant/coupon interaction.
+## One observation and its time windows
 
-Available behavior includes:
-- Normal purchases
-- Coupon receiptsModeling grain:
-user_id + prediction_date
+The modeling key is **`user_id + prediction_date`**. Eligibility requires at least five atomic events and at least one coupon receipt, across either channel, during the preceding 30 days.
 
-Prediction cadence:
-weekly
+| Component | Definition | Example for May 2, 2016 |
+|---|---|---|
+| Historical features | `[prediction_date − 30 days, prediction_date)` | April 2–May 1 |
+| Recent activity | Last seven days within that history | April 25–May 1 |
+| Earlier activity | Remaining 23 historical days | April 2–April 24 |
+| Outcome | `[prediction_date, prediction_date + 7 days)` | May 2–May 8 |
 
-History window:
-previous 30 days
+Prediction-day behavior is excluded from the feature calculation. The same user can appear on multiple prediction dates and in multiple splits: this evaluates recurring scoring of an existing population, not cold-start prediction for entirely unseen users.
 
-Outcome window:
-following 7 days
+## Source events and their meaning
 
-Eligibility:
->= 5 historical events
-AND
->= 1 coupon receipt
-during the previous 30 days
-- Coupon redemptions
-- Merchant interactions
-- Discount information
-- Distance
-- Event dates
+| Source | Observable behaviors | Modeling treatment |
+|---|---|---|
+| Offline | Coupon receipts, ordinary purchases, coupon redemptions, merchants, discounts, distance buckets | A redeemed-coupon source row becomes a receipt event on its receipt date and a purchase event on its transaction date. |
+| Online | Clicks, purchases, coupon receipts, merchants, discounts | Action codes identify the behavior; coupon receipts use receipt date, while clicks and purchases use transaction date. |
 
-### Online Events
+User IDs link the channels. Online and offline merchant IDs are separate namespaces. Identical-looking source rows are retained because the data lacks transaction identifiers and precise timestamps that would establish whether they are redundant events. Uniqueness is instead enforced at the deliberately constructed user-day and user-week grains.
 
-Grain:
-One online user action.
+The dataset does not support device-sharing, IP, account-age, session attribution, transaction-value, or exact-location features. Distance is a bucketed source field, not a coordinate.
 
-Available behavior includes:
-- Clicks
-- Purchases
-- Coupon receipts
-- Merchant interactions
-- Discount information
-- Event dates
+## The outcome label
 
-Online and offline merchant IDs represent separate merchant namespaces.
+`abuse_next_7d = 1` when at least one controlled episode for the user overlaps the outcome interval. The implemented overlap condition is:
 
-User IDs can occur in both datasets and provide the common entity used to
-combine behavioral information across channels.
+```sql
+abuse_start_date < DATE_ADD(prediction_date, INTERVAL 7 DAY)
+AND abuse_end_date >= prediction_date
+```
 
-## Modeling Grain
+Episode end dates are inclusive. The label can include an already-active episode; it is not limited to first onset. A zero means no recorded controlled episode overlaps the interval, not that the underlying real customer has been verified as non-abusive.
 
-One row represents:
+Labels are constructed in [user_outcome_labels.sql](../dbt_promo_abuse/models/features/user_outcome_labels.sql), separately from [historical predictors](../dbt_promo_abuse/models/features/user_behavior_features.sql). Episode IDs, generator profiles, confirmation dates, user IDs, prediction dates, and split metadata are excluded from the model inputs.
 
-user_id + prediction_date
+## Fixed chronological evaluation
 
-Prediction cadence:
-weekly
+The historical schedule contains 19 weekly prediction dates, February 1–June 6, 2016.
 
-History window:
-previous 30 days
+| Split | Prediction dates | Weeks | User-weeks | Positive labels |
+|---|---|---:|---:|---:|
+| Training | February 1–April 25 | 13 | 483,431 | 5,552 |
+| Validation | May 2–May 16 | 3 | 102,860 | 1,149 |
+| Test | May 23–June 6 | 3 | 137,183 | 1,549 |
+| **Total** | February 1–June 6 | **19** | **723,474** | **8,250** |
 
-Outcome window:
-following 7 days
+Behavioral EDA and initial model fitting use training observations. Validation supports focused refinement and model selection. The chosen configuration is then refit on 586,291 training-plus-validation observations before evaluation on the final three test dates. The split is defined in [user_modeling_dataset.sql](../dbt_promo_abuse/models/features/user_modeling_dataset.sql).
 
-Eligibility:
->= 5 historical events
-AND
->= 1 coupon receipt
-during the previous 30 days
+## What the temporal design controls
 
-A user may therefore appear multiple times at different prediction dates.
+Feature windows exclude future behavior, preprocessing is fitted on the relevant training data, and test dates are held aside during selection. User-cluster bootstraps retain a sampled user's repeated observations together when measuring uncertainty.
 
+There are two remaining boundaries:
 
-## Feature Window
+- **Delayed labels:** episode records contain `confirmed_date`, but label construction does not filter on when confirmation would have been available at a historical training cutoff. A deployment-style backtest would need an as-of confirmation cutoff or label-maturity gap.
+- **Dependence and horizon:** repeated users and overlapping historical windows remain. Resampling users does not account for every shared weekly shock, and three test weeks cannot establish long-term stability.
 
-For each prediction date, features are calculated using only behavior from
-the previous 30 calendar days.
-
-Shorter windows such as 7-day activity may also be calculated inside the
-30-day historical period.
-
-No information occurring on or after the prediction date may be used as a
-feature.
-
-## Label Window
-
-The target represents whether the user begins or participates in a
-promotion-abuse episode during the next 7 days.
-
-Target:
-
-abuse_next_7d = 1 if an abuse episode overlaps the future 7-day window
-abuse_next_7d = 0 otherwise
-
-## Synthetic Ground Truth
-
-Semi-synthetic abuse will be represented in a separate abuse-episode table.
-
-Ground-truth grain:
-
-one user + one abuse episode
-
-The source behavioral tables will contain realistic semi-synthetic abuse
-activity while the ground-truth table records the corresponding abuse
-episodes.
-
-The modeling pipeline will transform abuse episodes into user-level
-future-window labels.
-
-## Cross-Channel Modeling
-
-Offline and online events remain separate raw and staging tables.
-
-Features are calculated separately for each channel and later joined at:
-
-user_id + prediction_date
-
-The final model may therefore use both online and offline behavioral history.
-
-The main prediction target represents promotion abuse in either channel.
-
-## Candidate Prediction Schedule
-
-Prediction snapshots will initially be generated weekly from:
-
-2016-02-01 through 2016-06-06
-
-Each prediction date uses:
-
-- Previous 30 days for features
-- Following 7 days for the target
-
-## Candidate Modeling Population
-
-A user must have sufficient observable behavior before a prediction is made.
-
-Initial eligibility rule:
-
-- At least 5 historical events across online and offline channels during
-  the previous 30 days
-- At least 1 coupon receipt in either channel during the previous 30 days
-
-These thresholds will be validated against the real dataset before being
-finalized.
-
-## Evaluation Split
-
-Data will be split chronologically rather than randomly.
-
-Candidate split:
-
-Training:
-2016-02-01 through 2016-04-25 prediction dates
-
-Validation:
-2016-05-02 through 2016-05-16 prediction dates
-
-Test:
-2016-05-23 through 2016-06-06 prediction dates
-
-This prevents future observations from being used to evaluate models trained
-on later behavior.
+The population schedule and feature scan bounds are fixed to this experiment. Supporting arbitrary future dates would require updating the data and scheduling design, not just passing a new date to the scoring CLI.

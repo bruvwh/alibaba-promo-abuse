@@ -51,8 +51,9 @@ models:
         data_tests:
           - not_null
           - accepted_values:
-              values: [0, 1]
-              quote: false
+              arguments:
+                values: [0, 1]
+                quote: false
 
 
   - name: user_outcome_labels
@@ -68,8 +69,9 @@ models:
         data_tests:
           - not_null
           - accepted_values:
-              values: [0, 1]
-              quote: false
+              arguments:
+                values: [0, 1]
+                quote: false
 
 
   - name: user_modeling_dataset
@@ -85,10 +87,12 @@ models:
         data_tests:
           - not_null
           - accepted_values:
-              values: [0, 1]
-              quote: false
+              arguments:
+                values: [0, 1]
+                quote: false
       - name: dataset_split
         data_tests:
           - not_null
           - accepted_values:
-              values: [train, validation, test]
+              arguments:
+                values: [train, validation, test]

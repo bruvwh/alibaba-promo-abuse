@@ -57,3 +57,7 @@ dbt_promo_abuse/profiles.yml
 dbt_promo_abuse/target/
 dbt_promo_abuse/logs/
 dbt_promo_abuse/dbt_packages/
+dbt_promo_abuse/.user.yml
+
+# Private interview-preparation archive (keep the public narrative in Markdown)
+docs/*Memory_Archive.docx

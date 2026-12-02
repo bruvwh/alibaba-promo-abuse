@@ -1,75 +1,93 @@
-# Model Card: Controlled Promotion-Abuse Risk Ranking
+# Model card
 
-## Model overview
+[Project overview](../README.md) · [Prediction design](problem_definition.md) · [Feature dictionary](feature_dictionary.md) · [Walkthrough](project_walkthrough.md)
 
-This project ranks eligible user-week observations by predicted risk of a controlled promotion-abuse outcome during the following seven days. The selected model is a scikit-learn histogram gradient-boosting classifier.
+## Model and intended use
 
-## Intended use
+**Histogram gradient boosting ranks eligible user-weeks for review.** It estimates the constructed target `abuse_next_7d`, which marks overlap with a controlled abuse episode in the following seven days. The model is a portfolio implementation of behavioral feature engineering, temporal evaluation, and batch scoring. It does not automatically restrict coupons or suspend accounts.
 
-The intended use is a portfolio demonstration of data engineering, behavioral analysis, machine learning, and batch risk ranking. Scores may illustrate how a promotions team could prioritize accounts for human review. They are not intended to automatically restrict promotions, suspend accounts, or decide customer eligibility.
+| Property | Implementation |
+|---|---|
+| Estimator | scikit-learn `HistGradientBoostingClassifier` |
+| Input | 31 historical behavioral predictors; 32 columns after preprocessing |
+| Observation | Eligible `user_id + prediction_date` |
+| History | Prior 30 days, excluding prediction day |
+| Output | Risk score and rank within the prediction date |
+| Scoring version | `hist_gradient_boosting_leaves31_v1` |
 
-## Data and labels
+## Data and target construction
 
-Behavioral inputs come from the public Alibaba O2O Coupon Usage dataset, which contains online and offline events from January through June 2016. This source dataset contains no confirmed abuse outcome labels. Evaluation ground truth was constructed through controlled abuse scenarios injected into copies of historical behavior; episode-level labels are maintained separately.
+The public Alibaba O2O Coupon Usage dataset contains online and offline behavior from January through June 2016, but no confirmed abuse outcomes. Controlled episodes and associated behavior were injected into copies of that history. Episode labels remain separate from the behavioral tables.
 
-The controlled scenarios contain injected pre-event signals. Consequently, features can be associated with labels partly because of scenario-generation rules. The observed patterns do not establish real-world abuse behavior or verified operational effectiveness.
+**Performance describes these constructed scenarios.** Injected precursor behavior can make the target learnable partly through generation rules. The results do not estimate verified real-world fraud detection or financial impact. The background history is real; the abuse ground truth is constructed.
 
-## Prediction design
+Eligibility requires at least five atomic events and one coupon receipt in the preceding 30 days. The target is episode overlap, including episodes already active on prediction day, rather than strictly new onset. See [prediction design](problem_definition.md) for the exact interval and split rules.
 
-- Grain: one user and prediction date.
-- Cadence: weekly from February 1 through June 6, 2016.
-- Eligibility: at least five historical atomic events and one coupon receipt in the prior 30 days.
-- Predictors: behavior in `[prediction date - 30 days, prediction date)`.
-- Label: whether a controlled episode overlaps `[prediction date, prediction date + 7 days)`.
-- Training: February 1–April 25.
-- Validation: May 2–May 16.
-- Test: May 23–June 6.
+## Training and selection
 
-Users can contribute observations in multiple weeks and splits. Merchant identifiers are not assumed to link across channels. Missing recency indicates no relevant event in the history window. Undefined redemption ratios remain missing and receive a missingness indicator in logistic regression.
+| Split | User-weeks | Positives | Prediction dates in 2016 |
+|---|---:|---:|---|
+| Training | 483,431 | 5,552 | February 1–April 25 |
+| Validation | 102,860 | 1,149 | May 2–May 16 |
+| Test | 137,183 | 1,549 | May 23–June 6 |
 
-## Selected model
+Logistic regression, five forest configurations, and two histogram-boosting configurations were compared on the same validation period. The 31-leaf boosting candidate had validation average precision (AP) of **0.40242**, versus **0.17376** for the logistic baseline and **0.36938** for the depth-20, minimum-leaf-10 reference forest. A deeper forest reached 0.36974 AP; boosting remained strongest.
 
-`HistGradientBoostingClassifier` settings:
+The selected settings are 200 iterations, learning rate 0.05, maximum 31 leaves, minimum 30 observations per leaf, L2 regularization 1.0, random seed 42, and no class reweighting. Early stopping is disabled to avoid an automatic random internal validation split.
 
-- 200 boosting iterations
-- Learning rate 0.05
-- Maximum 31 leaves per tree
-- Minimum 30 observations per leaf
-- L2 regularization 1.0
-- Fixed random seed 42
-- No class reweighting
+Recencies are imputed to 31 days; undefined redemption ratios are filled with zero and given a missingness indicator. Trees use no scaling. The locked preprocessing and estimator were refit on the 586,291 training-plus-validation observations before the final held-out test. The exported joblib artifact includes both steps.
 
-The model was selected on validation data and refit on training plus validation before one held-out test evaluation. The test outcomes were not used for model tuning.
+## Held-out performance
 
-## Test performance
+The test includes three dates, 137,183 user-weeks, and 1,549 positives: **1.129% prevalence**. The constant reference assigns every observation the positive prevalence measured in the combined fitting data.
 
-The test set contains 137,183 user-weeks and 1,549 positives (1.129% prevalence), across three prediction dates.
-
-| Metric | Model | Constant-prevalence reference |
+| Metric | Selected boosting | Constant reference |
 |---|---:|---:|
-| Average precision | 0.39763 | 0.01129 |
-| ROC-AUC | 0.95952 | 0.50000 |
-| Brier score | 0.00866 | 0.01116 |
-| Log loss | 0.03508 | 0.06186 |
+| Average precision | **0.39763** | 0.01129 |
+| ROC-AUC | **0.95952** | 0.50000 |
+| Brier score ↓ | **0.00866** | 0.01116 |
+| Log loss ↓ | **0.03508** | 0.06186 |
 
-For a review capacity of 250 user-weeks per prediction date, test precision was 57.7%, recall 28.0%, with 433 positives and 317 false positives across three dates. At 100 reviews per week, precision was 80.7% and recall 15.6%; at 500, precision was 40.5% and recall 39.3%.
+AP is computed with `average_precision_score`, not trapezoidal integration of a precision-recall curve. It emphasizes ranking quality for rare positives. ROC-AUC summarizes overall positive-versus-negative ordering; neither metric is classification accuracy.
 
-Review capacity is illustrative. These counts are user-weeks, not necessarily distinct accounts. The evaluation covers only three held-out weeks and controlled labels, so it does not establish future or real-world performance.
+| Reviews per week | Reviewed across test | True positives | False positives | Precision | Recall |
+|---:|---:|---:|---:|---:|---:|
+| 100 | 300 | 242 | 58 | 80.7% | 15.6% |
+| 250 | 750 | 433 | 317 | 57.7% | 28.0% |
+| 500 | 1,500 | 608 | 892 | 40.5% | 39.3% |
 
-## Calibration and explanation
+At 250 reviews per date, the model finds 433 of 1,549 positives while leaving 1,116 outside the review list. Increasing capacity improves coverage but lowers precision. These are user-week counts, not necessarily distinct accounts; capacities are illustrative and were not optimized against test outcomes.
 
-Validation score-band analysis showed that predicted scores were not perfectly calibrated, especially in higher-score bands. The model should primarily be interpreted as a ranking model. The test evaluation reports aggregate Brier and log-loss values but does not include a final test score-band calibration table. Do not describe individual risk scores as verified probabilities without further calibration analysis.
+Source: saved outputs in [notebook 06](../notebooks/06_final_test_evaluation.ipynb).
 
-Validation-only permutation importance was measured by shuffling each feature within each prediction week and measuring the average-precision drop, with five repeats. The largest drops were for `online_active_days_30d` (0.213), `days_since_last_online_click` (0.158), `offline_active_days_30d` (0.132), `online_clicks_30d` (0.123), and `offline_coupon_receipts_30d` (0.120). This describes reliance of the fitted model on validation data, not causal effects or verified abuse drivers. Correlated behavior counts, recency measures, and activity indicators can share or dilute permutation importance.
+## Uncertainty and explanation
 
-For the held-out test, reviewing the highest-ranked 100 user-weeks per week yielded 242 true positives and 58 false positives across three weeks (80.7% precision, 15.6% recall). At 250 per week, the totals were 433 true positives and 317 false positives (57.7% precision, 28.0% recall). At 500 per week, they were 608 true positives and 892 false positives (40.5% precision, 39.3% recall). This illustrates the capacity tradeoff; it does not select or approve a business review threshold.
+A paired user-cluster bootstrap on validation resampled 51,054 users with all their weeks together, using the same draw for each model. Across 1,000 draws, the boosting-minus-reference-forest AP difference was **0.03304**, with a 95% interval of **0.02161–0.04479**. Models were not refit within each draw. The interval is conditional on validation observations and the fitted models; it is neither a test confidence interval nor adjusted for selecting among multiple candidates.
 
-## Operational safeguards and limitations
+Validation-only permutation importance used the **train-only candidate**, not the final model refit on validation. Each input was shuffled within each prediction week, with five repeats, and the AP drop was measured:
 
-- Scores support human review only; the scoring code does not perform enforcement.
-- Historical data lacks device, IP, payment, session, account-age, transaction-value, and exact location signals.
-- Duplicate-looking source rows cannot automatically be treated as errors because transaction identifiers are absent.
-- Online purchase-per-click is not session-level conversion.
-- Repeated users create dependence; validation comparison intervals resample users with their observations together.
-- Validation was used to compare multiple candidates, so selected validation performance may be optimistic.
-- The batch pipeline writes versioned score rows by prediction date and is idempotent for a rerun of that date. Scheduling, alerting, monitoring, access controls, and real-world validation are outside this portfolio implementation.
+| Feature | Mean AP drop |
+|---|---:|
+| `online_active_days_30d` | 0.21268 |
+| `days_since_last_online_click` | 0.15781 |
+| `offline_active_days_30d` | 0.13166 |
+| `online_clicks_30d` | 0.12272 |
+| `offline_coupon_receipts_30d` | 0.11999 |
+
+This measures fitted-model reliance under disruption. Correlated and derived inputs share information; shuffling can also create unrealistic combinations. Drops are not causal effects, directions of effect, or percentages that sum to 100%. The reported repeat variability is not a confidence interval.
+
+Source: [notebook 05](../notebooks/05_model_comparison.ipynb).
+
+## Calibration and practical limits
+
+Validation score bands showed imperfect calibration, particularly at high scores. No separate calibration model was fitted. Treat scores primarily as rankings; improved aggregate Brier score and log loss do not establish calibrated individual probabilities. The test notebook does not include a final score-band calibration table.
+
+The temporal experiment controls feature timing, but episode `confirmed_date` is not used to enforce historical label availability. A deployment-style backtest would need a label-maturity gap or as-of cutoff. Users recur across splits, histories overlap, and only three test weeks were evaluated. The analysis therefore supports recurring scoring under the controlled historical setup, not generalization to entirely new users or future campaigns.
+
+The source lacks devices, IPs, payment information, transaction values, sessions, account age, and exact locations. Verified labels and a broader temporal evaluation are the next research priorities.
+
+## Scoring behavior
+
+The [batch CLI](../src/scoring/score_users.py) validates features and scores, checks the feature-query scan estimate, and ranks by descending score with ascending user ID breaking ties. A staging-table `MERGE` maintains one row per user/date and removes stale rows only for the requested date. The 1 GB scan cap applies to feature retrieval, not all later DDL or MERGE statements.
+
+Reruns replace the date's current scores and update timestamps; model version is stored as row metadata, not as a separate immutable history. The recorded June 6 batch scored 49,298 users and passed the [warehouse audit](../notebooks/07_batch_scoring.ipynb). Offline tests cover input, score, tie-breaking, and scan-limit behavior; they do not execute the live MERGE. Scheduling, monitoring, concurrent-run control, and a review-feedback service remain future work.

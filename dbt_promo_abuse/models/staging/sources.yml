@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: promo_abuse_raw
-    database: alibaba-promo-abuse-1790454859
+    database: "{{ target.project }}"
     schema: promo_abuse_raw
 
     tables:
